@@ -13,7 +13,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/cdn\.projectgorgon\.com\/.*/i,
+            // Icons only: the data files are cached in IndexedDB (src/lib/cdn.ts),
+            // and fileversion.txt must always come from the network.
+            urlPattern: /^https:\/\/cdn\.projectgorgon\.com\/v\d+\/icons\/.*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'cdn-game-data',

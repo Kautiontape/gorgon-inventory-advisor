@@ -23,7 +23,7 @@ This is a **Project Gorgon** (MMORPG) inventory management PWA. Users import JSO
 ### Data Flow
 
 1. **Import** — User drops two JSON files: `Storage` (inventory) and `CharacterSheet` (skills, quests, NPCs). `FileDetector.ts` auto-detects type by `Report` field.
-2. **CDN Data** — 9 game data files fetched from `cdn.projectgorgon.com` (`cdn.ts`), cached in IndexedDB for 7 days. The CDN version is pinned in `cdn.ts` (`CDN_VERSION`).
+2. **CDN Data** — 9 game data files fetched from `cdn.projectgorgon.com` (`cdn.ts`), cached in IndexedDB for 7 days or until the game publishes a new version. The version is read from `cdn.projectgorgon.com/fileversion.txt`; `PINNED_VERSION` in `cdn.ts` is the fallback.
 3. **Indexing** — `cdn-indexes.ts` `buildIndexes()` builds ~12 cross-reference `Map`s (`GameDataIndexes`) from raw CDN data. This is the most critical function — it powers all analysis.
 4. **Recommendation Engine** — `engine.ts` runs a priority chain per item: user overrides → quest check → equipment scoring → recipe analysis → consumable check → NPC gift check → fallback heuristics.
 5. **Persistence** — Dexie (IndexedDB) stores per-character data and CDN cache. Zustand store (`store.ts`) holds runtime state and syncs to/from IndexedDB.

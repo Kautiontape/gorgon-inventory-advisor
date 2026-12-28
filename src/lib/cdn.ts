@@ -1,12 +1,34 @@
-import { db, saveGameData, getGameDataEntry } from './db';
+import { db, saveGameData, getGameDataEntry, type GameDataEntry } from './db';
 
-const CDN_VERSION = 'v457';
-const CDN_BASE = `https://cdn.projectgorgon.com/${CDN_VERSION}/data/`;
-const CDN_ICONS = `https://cdn.projectgorgon.com/${CDN_VERSION}/icons/`;
+const CDN_ROOT = 'https://cdn.projectgorgon.com';
+
+/**
+ * Last version known to work with this app. Used when the published version
+ * can't be read or its files don't load. The game retires old versions: their
+ * URLs then answer 200 with an HTML page instead of JSON.
+ */
+const PINNED_VERSION = 494;
+
+/** Version the loaded data came from, so icons match it. */
+let activeVersion = PINNED_VERSION;
 
 /** Get the CDN icon URL for a given IconId. */
 export function getIconUrl(iconId: number): string {
-  return `${CDN_ICONS}icon_${iconId}.png`;
+  return `${CDN_ROOT}/v${activeVersion}/icons/icon_${iconId}.png`;
+}
+
+/** Read the version the game currently publishes, or null if unavailable. */
+async function fetchPublishedVersion(): Promise<number | null> {
+  try {
+    const res = await fetch(`${CDN_ROOT}/fileversion.txt`, {
+      cache: 'no-cache',
+      signal: AbortSignal.timeout(5000),
+    });
+    const text = (await res.text()).trim();
+    return res.ok && /^\d+$/.test(text) ? Number(text) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const CDN_FILES = [
@@ -33,30 +55,33 @@ export interface FetchProgress {
   errors: string[];
 }
 
-async function fetchSingleFile(name: CdnFileName): Promise<unknown> {
-  const url = `${CDN_BASE}${name}.json`;
-  const res = await fetch(url);
+async function fetchSingleFile(name: CdnFileName, version: number): Promise<unknown> {
+  const res = await fetch(`${CDN_ROOT}/v${version}/data/${name}.json`);
   if (!res.ok) throw new Error(`Failed to fetch ${name}: ${res.status}`);
   return res.json();
 }
 
-/**
- * Check if we have fresh cached data for all files.
- * Returns the cached data map if all present and fresh, null otherwise.
- */
-export async function getCachedGameData(): Promise<Record<CdnFileName, unknown> | null> {
-  const now = Date.now();
-  const result: Partial<Record<CdnFileName, unknown>> = {};
-
-  for (const name of CDN_FILES) {
-    const entry = await getGameDataEntry(name);
-    if (!entry || now - entry.fetchedAt > CACHE_MAX_AGE) {
-      return null;
-    }
-    result[name] = entry.data;
+/** Fetch a file at the given version, falling back to the pinned one unless the cache is as new. */
+async function fetchWithFallback(
+  name: CdnFileName,
+  version: number,
+  cachedVersion: number,
+): Promise<{ data: unknown; version: number }> {
+  try {
+    return { data: await fetchSingleFile(name, version), version };
+  } catch (err) {
+    if (version === PINNED_VERSION || cachedVersion >= PINNED_VERSION) throw err;
+    return { data: await fetchSingleFile(name, PINNED_VERSION), version: PINNED_VERSION };
   }
+}
 
-  return result as Record<CdnFileName, unknown>;
+/**
+ * Cached entries are fresh for 7 days, and only while they match the published
+ * version. When that version is unknown (e.g. offline), age alone decides.
+ */
+function isFresh(entry: GameDataEntry, published: number | null): boolean {
+  if (Date.now() - entry.fetchedAt >= CACHE_MAX_AGE) return false;
+  return published === null || entry.version === published;
 }
 
 /**
@@ -66,12 +91,9 @@ export async function getCachedGameData(): Promise<Record<CdnFileName, unknown> 
 export async function fetchAllGameData(
   onProgress?: (progress: FetchProgress) => void,
 ): Promise<Record<CdnFileName, unknown>> {
-  // Check cache first
-  const cached = await getCachedGameData();
-  if (cached) {
-    onProgress?.({ total: CDN_FILES.length, loaded: CDN_FILES.length, current: 'cached', errors: [] });
-    return cached;
-  }
+  const published = await fetchPublishedVersion();
+  const target = published ?? PINNED_VERSION;
+  activeVersion = target;
 
   const result: Partial<Record<CdnFileName, unknown>> = {};
   const errors: string[] = [];
@@ -80,8 +102,9 @@ export async function fetchAllGameData(
   // Fetch all files, using cache for still-fresh individual files
   const promises = CDN_FILES.map(async (name) => {
     const entry = await getGameDataEntry(name);
-    if (entry && Date.now() - entry.fetchedAt < CACHE_MAX_AGE) {
+    if (entry && isFresh(entry, published)) {
       result[name] = entry.data;
+      if (name === 'items') activeVersion = entry.version ?? target;
       loaded++;
       onProgress?.({ total: CDN_FILES.length, loaded, current: name, errors });
       return;
@@ -89,9 +112,10 @@ export async function fetchAllGameData(
 
     try {
       onProgress?.({ total: CDN_FILES.length, loaded, current: name, errors });
-      const data = await fetchSingleFile(name);
-      await saveGameData(name, data);
+      const { data, version } = await fetchWithFallback(name, target, entry?.version ?? 0);
+      await saveGameData(name, data, version);
       result[name] = data;
+      if (name === 'items') activeVersion = version;
       loaded++;
       onProgress?.({ total: CDN_FILES.length, loaded, current: name, errors });
     } catch (err) {
