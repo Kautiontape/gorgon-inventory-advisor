@@ -9,6 +9,8 @@ export interface GameDataEntry {
   name: string;
   data: unknown;
   fetchedAt: number;
+  /** CDN version the data came from; missing on entries saved before versions were tracked */
+  version?: number;
 }
 
 /** Per-character persisted data */
@@ -69,6 +71,6 @@ export async function getGameDataEntry(name: string): Promise<GameDataEntry | un
   return db.gameData.get(name);
 }
 
-export async function saveGameData(name: string, data: unknown): Promise<void> {
-  await db.gameData.put({ name, data, fetchedAt: Date.now() });
+export async function saveGameData(name: string, data: unknown, version: number): Promise<void> {
+  await db.gameData.put({ name, data, fetchedAt: Date.now(), version });
 }
